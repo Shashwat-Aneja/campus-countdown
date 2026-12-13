@@ -1,23 +1,29 @@
-(() => {
+(function installAudio(document, window, Audio, localStorage, fetch, console) {
   const MUSIC_VOLUME = 0.15, CLOCK_VOLUME = 0.08;
   const KEY = 'campus-sound-enabled';
   const button = document.getElementById('sound');
+  if (!button) return;
   const statePath = button.querySelector('[data-sound-state]');
+  const ON = 'M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14';
+  const OFF = 'm16 9 6 6m0-6-6 6';
   const music = new Audio();
   music.preload = 'none';
   music.src = 'assets/audio/dream-culture.mp3';
   music.loop = true;
-  let enabled = true, activated = false, playing = false, pending = false;
-  let generation = 0, pauseTimer, context, musicGain, clockGain;
-  let clockBuffer, clockLoading, clockSource;
+  let enabled = true, mediaPlaying = false, generation = 0;
+  let context, musicGain, clockGain, clockBuffer, clockLoading, clockSource;
   try { enabled = localStorage.getItem(KEY) !== 'false'; } catch {}
-  function updateButtons() {
-    const on = enabled;
+  function audible() {
+    return enabled && mediaPlaying && !music.paused && !music.muted &&
+      !document.hidden && context?.state === 'running';
+  }
+  function updateButton() {
+    const on = audible();
     button.setAttribute('aria-pressed', String(on));
-    button.setAttribute('aria-label', on ? 'Turn sound off' : 'Turn sound on');
-    button.title = on ? 'Turn sound off' : 'Turn sound on';
-    statePath.setAttribute('d', on ? 'M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14' : 'm16 9 6 6m0-6-6 6');
-    music.muted = !on;
+    button.setAttribute('aria-label', on ? 'Mute sound' : 'Enable sound');
+    button.title = on ? 'Mute sound' : 'Enable sound';
+    statePath.setAttribute('d', on ? ON : OFF);
+    if (!on) stopClock();
   }
   function initialise() {
     if (context) return;
@@ -25,17 +31,18 @@
     if (!Engine) throw new Error('Web Audio unavailable');
     context = new Engine();
     musicGain = context.createGain();
-    musicGain.gain.value = 0;
+    musicGain.gain.value = MUSIC_VOLUME;
     clockGain = context.createGain();
     clockGain.gain.value = CLOCK_VOLUME;
     context.createMediaElementSource(music).connect(musicGain);
     musicGain.connect(context.destination);
     clockGain.connect(context.destination);
+    context.addEventListener('statechange', updateButton);
   }
   function loadClock() {
     if (clockBuffer || clockLoading) return;
     clockLoading = fetch('assets/audio/clock-tick.mp3')
-      .then(r => { if (!r.ok) throw new Error('Clock audio unavailable'); return r.arrayBuffer(); })
+      .then(r => { if (!r.ok) throw new Error('Clock sound unavailable'); return r.arrayBuffer(); })
       .then(b => context.decodeAudioData(b))
       .then(b => { clockBuffer = b; })
       .catch(e => console.warn('Campus clock:', e))
@@ -49,71 +56,86 @@
     source.disconnect();
   }
   function start() {
-    if (!enabled || document.hidden || playing || pending) return;
-    clearTimeout(pauseTimer);
+    if (!enabled || document.hidden || audible()) return;
     const attempt = ++generation;
-    pending = true;
-    activated = true;
-    updateButtons();
     try {
       initialise();
-      const resume = context.resume();
-      const playback = music.play();
-      loadClock();
-      Promise.all([resume, playback]).then(() => {
+      music.muted = false;
+      const now = context.currentTime;
+      musicGain.gain.cancelScheduledValues(now);
+      musicGain.gain.setTargetAtTime(MUSIC_VOLUME, now, 0.12);
+      // Both calls run inside the gesture when the visitor presses the button.
+      // Do not wait for a suspended context before asking the media element to play.
+      context.resume().then(updateButton).catch(error => {
+        if (attempt === generation) {
+          updateButton();
+          console.warn('Campus audio context:', error);
+        }
+      });
+      music.play().then(() => {
+        if (attempt !== generation || !enabled || document.hidden) return;
+        mediaPlaying = !music.paused;
+        updateButton();
+      }).catch(error => {
         if (attempt !== generation) return;
-        pending = false;
-        playing = true;
-        const now = context.currentTime;
-        musicGain.gain.cancelScheduledValues(now);
-        musicGain.gain.setTargetAtTime(MUSIC_VOLUME, now, 0.25);
-      }).catch(fail);
-    } catch (e) { fail(e); }
-    function fail(error) {
-      if (attempt !== generation) return;
-      pending = playing = activated = false;
-      music.pause();
-      updateButtons();
+        mediaPlaying = false;
+        updateButton();
+        if (error.name !== 'NotAllowedError' && error.name !== 'AbortError') console.warn('Campus music:', error);
+      });
+      loadClock();
+    } catch (error) {
+      mediaPlaying = false;
+      updateButton();
       console.warn('Campus audio:', error);
     }
   }
-  function stop(immediate = false) {
+  function stop() {
     generation++;
-    pending = playing = false;
-    clearTimeout(pauseTimer);
+    mediaPlaying = false;
     stopClock();
+    music.muted = true;
+    music.pause();
     if (musicGain && context) {
       const now = context.currentTime;
       musicGain.gain.cancelScheduledValues(now);
-      musicGain.gain.setTargetAtTime(0, now, 0.04);
+      musicGain.gain.setValueAtTime(0, now);
     }
-    if (immediate) music.pause();
-    else pauseTimer = setTimeout(() => music.pause(), 200);
+    updateButton();
   }
-  function toggle() {
-    enabled = !enabled;
+  function save() {
     try { localStorage.setItem(KEY, String(enabled)); } catch {}
-    if (enabled) start();
-    else { activated = false; stop(true); }
-    updateButtons();
   }
-  button.addEventListener('click', toggle);
+  button.addEventListener('click', () => {
+    // A muted-looking button always tries to play, even after blocked autoplay.
+    if (audible()) {
+      enabled = false;
+      save();
+      stop();
+    } else {
+      enabled = true;
+      save();
+      start();
+    }
+  });
+  music.addEventListener('playing', () => {
+    mediaPlaying = enabled && !document.hidden && !music.paused;
+    updateButton();
+  });
+  for (const event of ['pause', 'waiting', 'ended', 'error']) {
+    music.addEventListener(event, () => {
+      mediaPlaying = false;
+      updateButton();
+    });
+  }
   function firstInteraction(event) {
     if (!event.isTrusted || event.target.closest?.('[data-sound-toggle]')) return;
     if (event.type === 'keydown' && !['Enter', ' '].includes(event.key)) return;
-    if (!enabled || playing) return;
-    if (pending && context) {
-      // A browser may hold the initial autoplay attempt until a gesture.
-      context.resume().catch(() => {});
-      music.play().catch(() => {});
-    } else {
-      start();
-    }
+    if (enabled && !audible()) start();
   }
   document.addEventListener('click', firstInteraction, true);
   document.addEventListener('keydown', firstInteraction, true);
   document.addEventListener('campus:tick', event => {
-    if (!enabled || !playing || document.hidden || !clockBuffer || context.state !== 'running') return;
+    if (!audible() || !clockBuffer) return;
     stopClock();
     const source = context.createBufferSource();
     source.buffer = clockBuffer;
@@ -127,10 +149,9 @@
     };
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) stop(true);
+    if (document.hidden) stop();
     else if (enabled) start();
   });
-  updateButtons();
-  // Try audible playback immediately where permitted; otherwise retry on interaction.
+  updateButton();
   if (enabled) start();
-})();
+})(document, window, Audio, localStorage, fetch, console);
