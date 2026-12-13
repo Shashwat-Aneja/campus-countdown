@@ -1,7 +1,8 @@
 (() => {
   const MUSIC_VOLUME = 0.15, CLOCK_VOLUME = 0.08;
   const KEY = 'campus-sound-enabled';
-  const buttons = [...document.querySelectorAll('[data-sound-toggle]')];
+  const button = document.getElementById('sound');
+  const statePath = button.querySelector('[data-sound-state]');
   const music = new Audio();
   music.preload = 'none';
   music.src = 'assets/audio/dream-culture.mp3';
@@ -12,11 +13,11 @@
   try { enabled = localStorage.getItem(KEY) !== 'false'; } catch {}
   function updateButtons() {
     const on = enabled;
-    for (const button of buttons) {
-      button.setAttribute('aria-pressed', String(on));
-      button.setAttribute('aria-label', on ? 'Turn sound off' : 'Turn sound on');
-      button.title = on ? 'Turn sound off' : 'Turn sound on';
-    }
+    button.setAttribute('aria-pressed', String(on));
+    button.setAttribute('aria-label', on ? 'Turn sound off' : 'Turn sound on');
+    button.title = on ? 'Turn sound off' : 'Turn sound on';
+    statePath.setAttribute('d', on ? 'M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14' : 'm16 9 6 6m0-6-6 6');
+    music.muted = !on;
   }
   function initialise() {
     if (context) return;
@@ -93,10 +94,10 @@
     enabled = !enabled;
     try { localStorage.setItem(KEY, String(enabled)); } catch {}
     if (enabled) start();
-    else { activated = false; stop(); }
+    else { activated = false; stop(true); }
     updateButtons();
   }
-  for (const button of buttons) button.addEventListener('click', toggle);
+  button.addEventListener('click', toggle);
   function firstInteraction(event) {
     if (!event.isTrusted || event.target.closest?.('[data-sound-toggle]')) return;
     if (event.type === 'keydown' && !['Enter', ' '].includes(event.key)) return;

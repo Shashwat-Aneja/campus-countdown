@@ -16,6 +16,5 @@
 .sound[aria-pressed=true]{color:var(--green);background:var(--sage)}
 .sound{width:44px;padding:0;flex-shrink:0;align-items:center}
 .sound .sound-icon{display:block;width:18px;height:18px;flex-shrink:0}
-.sound[aria-pressed=true] .sound-off,.sound[aria-pressed=false] .sound-on{display:none}
 .modal-sound{margin:16px auto 0}
 @media(max-width:480px){.header-right{gap:8px}.header-right .sound{width:44px;padding:8px}}
