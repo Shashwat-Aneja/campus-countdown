@@ -16,8 +16,6 @@
       button.setAttribute('aria-pressed', String(on));
       button.setAttribute('aria-label', on ? 'Turn sound off' : 'Turn sound on');
       button.title = on ? 'Turn sound off' : 'Turn sound on';
-      button.querySelector('[data-sound-label]').textContent = on ? 'Sound on' : 'Sound off';
-      button.querySelector('.sound-symbol').textContent = on ? '♫' : '♪';
     }
   }
   function initialise() {

@@ -14,6 +14,8 @@
 .sound{min-height:44px;min-width:44px;justify-content:center;white-space:nowrap;transition:background .2s,border-color .2s}
 .sound:hover{border-color:var(--green)}
 .sound[aria-pressed=true]{color:var(--green);background:var(--sage)}
-.sound-symbol{font-size:18px;line-height:1}
+.sound{width:44px;padding:0;flex-shrink:0;align-items:center}
+.sound .sound-icon{display:block;width:18px;height:18px;flex-shrink:0}
+.sound[aria-pressed=true] .sound-off,.sound[aria-pressed=false] .sound-on{display:none}
 .modal-sound{margin:16px auto 0}
-@media(max-width:480px){.header-right{gap:8px}.header-right .sound [data-sound-label]{display:none}.header-right .sound{width:44px;padding:8px}}
+@media(max-width:480px){.header-right{gap:8px}.header-right .sound{width:44px;padding:8px}}
