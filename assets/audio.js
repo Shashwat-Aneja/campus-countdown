@@ -11,7 +11,7 @@
   let clockBuffer, clockLoading, clockSource;
   try { enabled = localStorage.getItem(KEY) !== 'false'; } catch {}
   function updateButtons() {
-    const on = enabled && activated;
+    const on = enabled;
     for (const button of buttons) {
       button.setAttribute('aria-pressed', String(on));
       button.setAttribute('aria-label', on ? 'Turn sound off' : 'Turn sound on');
@@ -92,7 +92,7 @@
     else pauseTimer = setTimeout(() => music.pause(), 200);
   }
   function toggle() {
-    enabled = !(enabled && activated);
+    enabled = !enabled;
     try { localStorage.setItem(KEY, String(enabled)); } catch {}
     if (enabled) start();
     else { activated = false; stop(); }
@@ -102,7 +102,14 @@
   function firstInteraction(event) {
     if (!event.isTrusted || event.target.closest?.('[data-sound-toggle]')) return;
     if (event.type === 'keydown' && !['Enter', ' '].includes(event.key)) return;
-    if (enabled && !activated) start();
+    if (!enabled || playing) return;
+    if (pending && context) {
+      // A browser may hold the initial autoplay attempt until a gesture.
+      context.resume().catch(() => {});
+      music.play().catch(() => {});
+    } else {
+      start();
+    }
   }
   document.addEventListener('click', firstInteraction, true);
   document.addEventListener('keydown', firstInteraction, true);
@@ -122,7 +129,9 @@
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) stop(true);
-    else if (enabled && activated) start();
+    else if (enabled) start();
   });
   updateButtons();
+  // Try audible playback immediately where permitted; otherwise retry on interaction.
+  if (enabled) start();
 })();
