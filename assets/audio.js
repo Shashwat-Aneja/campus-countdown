@@ -11,6 +11,7 @@
   music.src = 'assets/audio/dream-culture.mp3';
   music.loop = true;
   let enabled = true, mediaPlaying = false, generation = 0;
+  let gestureRequested = false;
   let context, musicGain, clockGain, clockBuffer, clockLoading, clockSource;
   try { enabled = localStorage.getItem(KEY) !== 'false'; } catch {}
   function audible() {
@@ -18,12 +19,13 @@
       !document.hidden && context?.state === 'running';
   }
   function updateButton() {
-    const on = audible();
-    button.setAttribute('aria-pressed', String(on));
-    button.setAttribute('aria-label', on ? 'Mute sound' : 'Enable sound');
-    button.title = on ? 'Mute sound' : 'Enable sound';
-    statePath.setAttribute('d', on ? ON : OFF);
-    if (!on) stopClock();
+    // The icon represents the visitor's selected sound setting, not autoplay permission.
+    button.setAttribute('aria-pressed', String(enabled));
+    const label = !enabled ? 'Enable sound' : audible() || gestureRequested ? 'Mute sound' : 'Sound on; click to start playback';
+    button.setAttribute('aria-label', label);
+    button.title = label;
+    statePath.setAttribute('d', enabled ? ON : OFF);
+    if (!audible()) stopClock();
   }
   function initialise() {
     if (context) return;
@@ -79,18 +81,21 @@
       }).catch(error => {
         if (attempt !== generation) return;
         mediaPlaying = false;
+        gestureRequested = false;
         updateButton();
         if (error.name !== 'NotAllowedError' && error.name !== 'AbortError') console.warn('Campus music:', error);
       });
       loadClock();
     } catch (error) {
       mediaPlaying = false;
+      gestureRequested = false;
       updateButton();
       console.warn('Campus audio:', error);
     }
   }
   function stop() {
     generation++;
+    gestureRequested = false;
     mediaPlaying = false;
     stopClock();
     music.muted = true;
@@ -106,14 +111,16 @@
     try { localStorage.setItem(KEY, String(enabled)); } catch {}
   }
   button.addEventListener('click', () => {
-    // A muted-looking button always tries to play, even after blocked autoplay.
-    if (audible()) {
+    // First click starts pending autoplay; subsequent clicks mute or unmute both sources.
+    if (enabled && (audible() || gestureRequested)) {
       enabled = false;
       save();
       stop();
     } else {
       enabled = true;
+      gestureRequested = true;
       save();
+      updateButton();
       start();
     }
   });
@@ -124,13 +131,18 @@
   for (const event of ['pause', 'waiting', 'ended', 'error']) {
     music.addEventListener(event, () => {
       mediaPlaying = false;
+      if (event === 'error' || event === 'ended') gestureRequested = false;
       updateButton();
     });
   }
   function firstInteraction(event) {
     if (!event.isTrusted || event.target.closest?.('[data-sound-toggle]')) return;
     if (event.type === 'keydown' && !['Enter', ' '].includes(event.key)) return;
-    if (enabled && !audible()) start();
+    if (enabled && !audible() && !gestureRequested) {
+      gestureRequested = true;
+      updateButton();
+      start();
+    }
   }
   document.addEventListener('click', firstInteraction, true);
   document.addEventListener('keydown', firstInteraction, true);
