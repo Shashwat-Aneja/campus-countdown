@@ -1,4 +1,4 @@
-(function installAudio(document, window, Audio, localStorage, fetch, console) {
+(() => {
   const MUSIC_VOLUME = 0.15, CLOCK_VOLUME = 0.08;
   const KEY = 'campus-sound-enabled';
   const button = document.getElementById('sound');
@@ -6,22 +6,19 @@
   const statePath = button.querySelector('[data-sound-state]');
   const ON = 'M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14';
   const OFF = 'm16 9 6 6m0-6-6 6';
-  const music = new Audio();
-  music.preload = 'none';
-  music.src = 'assets/audio/dream-culture.mp3';
+  const music = new Audio('assets/audio/dream-culture.mp3');
+  music.preload = 'auto';
   music.loop = true;
-  let enabled = true, mediaPlaying = false, generation = 0;
-  let gestureRequested = false;
+  let enabled = true, playing = false, generation = 0;
   let context, musicGain, clockGain, clockBuffer, clockLoading, clockSource;
   try { enabled = localStorage.getItem(KEY) !== 'false'; } catch {}
   function audible() {
-    return enabled && mediaPlaying && !music.paused && !music.muted &&
+    return enabled && playing && !music.paused && !music.muted &&
       !document.hidden && context?.state === 'running';
   }
-  function updateButton() {
-    // The icon represents the visitor's selected sound setting, not autoplay permission.
+  function render() {
     button.setAttribute('aria-pressed', String(enabled));
-    const label = !enabled ? 'Enable sound' : audible() || gestureRequested ? 'Mute sound' : 'Sound on; click to start playback';
+    const label = !enabled ? 'Enable sound' : audible() ? 'Mute sound' : 'Sound on; click to start playback';
     button.setAttribute('aria-label', label);
     button.title = label;
     statePath.setAttribute('d', enabled ? ON : OFF);
@@ -39,7 +36,7 @@
     context.createMediaElementSource(music).connect(musicGain);
     musicGain.connect(context.destination);
     clockGain.connect(context.destination);
-    context.addEventListener('statechange', updateButton);
+    context.addEventListener('statechange', render);
   }
   function loadClock() {
     if (clockBuffer || clockLoading) return;
@@ -63,86 +60,72 @@
     try {
       initialise();
       music.muted = false;
-      const now = context.currentTime;
-      musicGain.gain.cancelScheduledValues(now);
-      musicGain.gain.setTargetAtTime(MUSIC_VOLUME, now, 0.12);
-      // Both calls run inside the gesture when the visitor presses the button.
-      // Do not wait for a suspended context before asking the media element to play.
-      context.resume().then(updateButton).catch(error => {
-        if (attempt === generation) {
-          updateButton();
-          console.warn('Campus audio context:', error);
-        }
-      });
+      musicGain.gain.setValueAtTime(MUSIC_VOLUME, context.currentTime);
+      // Do not await either call: both must be initiated in the trusted gesture.
+      context.resume().then(render).catch(e => console.warn('Campus audio context:', e));
       music.play().then(() => {
         if (attempt !== generation || !enabled || document.hidden) return;
-        mediaPlaying = !music.paused;
-        updateButton();
+        playing = !music.paused;
+        render();
       }).catch(error => {
         if (attempt !== generation) return;
-        mediaPlaying = false;
-        gestureRequested = false;
-        updateButton();
-        if (error.name !== 'NotAllowedError' && error.name !== 'AbortError') console.warn('Campus music:', error);
+        playing = false;
+        render();
+        if (!['NotAllowedError', 'AbortError'].includes(error.name)) console.warn('Campus music:', error);
       });
       loadClock();
     } catch (error) {
-      mediaPlaying = false;
-      gestureRequested = false;
-      updateButton();
+      playing = false;
+      render();
       console.warn('Campus audio:', error);
     }
   }
   function stop() {
     generation++;
-    gestureRequested = false;
-    mediaPlaying = false;
-    stopClock();
+    playing = false;
     music.muted = true;
     music.pause();
-    if (musicGain && context) {
-      const now = context.currentTime;
-      musicGain.gain.cancelScheduledValues(now);
-      musicGain.gain.setValueAtTime(0, now);
-    }
-    updateButton();
+    if (musicGain && context) musicGain.gain.setValueAtTime(0, context.currentTime);
+    stopClock();
+    render();
   }
   function save() {
     try { localStorage.setItem(KEY, String(enabled)); } catch {}
   }
+  // Capture before a pointer gesture can unlock previously suspended autoplay.
+  let pointerWasAudible = null;
+  button.addEventListener('pointerdown', () => { pointerWasAudible = audible(); });
+  button.addEventListener('pointercancel', () => { pointerWasAudible = null; });
+  button.addEventListener('keydown', () => { pointerWasAudible = null; });
   button.addEventListener('click', () => {
-    // First click starts pending autoplay; subsequent clicks mute or unmute both sources.
-    if (enabled && (audible() || gestureRequested)) {
+    const wasAudible = pointerWasAudible ?? audible();
+    pointerWasAudible = null;
+    if (enabled && wasAudible) {
       enabled = false;
       save();
       stop();
     } else {
       enabled = true;
-      gestureRequested = true;
       save();
-      updateButton();
+      render();
       start();
     }
   });
   music.addEventListener('playing', () => {
-    mediaPlaying = enabled && !document.hidden && !music.paused;
-    updateButton();
+    playing = enabled && !document.hidden && !music.paused;
+    render();
   });
   for (const event of ['pause', 'waiting', 'ended', 'error']) {
     music.addEventListener(event, () => {
-      mediaPlaying = false;
-      if (event === 'error' || event === 'ended') gestureRequested = false;
-      updateButton();
+      if (event === 'pause' && !music.paused) return;
+      playing = false;
+      render();
     });
   }
   function firstInteraction(event) {
     if (!event.isTrusted || event.target.closest?.('[data-sound-toggle]')) return;
     if (event.type === 'keydown' && !['Enter', ' '].includes(event.key)) return;
-    if (enabled && !audible() && !gestureRequested) {
-      gestureRequested = true;
-      updateButton();
-      start();
-    }
+    if (enabled && !audible()) start();
   }
   document.addEventListener('click', firstInteraction, true);
   document.addEventListener('keydown', firstInteraction, true);
@@ -164,6 +147,6 @@
     if (document.hidden) stop();
     else if (enabled) start();
   });
-  updateButton();
+  render();
   if (enabled) start();
-})(document, window, Audio, localStorage, fetch, console);
+})();
